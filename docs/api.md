@@ -61,6 +61,7 @@ Each message is `event: live`, with `data:` set to one LiveEvent, sent every sec
 ```
 
 - `disks[].path` is the router-side path: `/` for the system partition and the router's mount point of the data directory for `data` (`DASH_DATA_HOST_PATH`, default `/mnt/dash-data`). The system partition is measured through the router's `/boot`, which is on the same partition.
+- `memBytes` is the container's working set: `memory.current` minus `inactive_file`, the figure `podman stats` shows. It is read from the `libpod-payload-*` child when that exists, so it leaves out the sibling `runtime/` cgroup (conmon and fuse-overlayfs) and its page cache. Without a payload child it is the service cgroup's.
 - `memLimitBytes` is 0 when the container has no limit. When the container's service cgroup has no limit, the limit podman sets on its `libpod-payload-*` child is used.
 - `self` is the dashboard's own usage. `dataBytes` is the size of the History database.
 

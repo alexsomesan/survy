@@ -106,7 +106,7 @@ Measured on the router on 2026-11-07 (VyOS rolling 2026.09.28, kernel 6.18, podm
   - WireGuard is `wg0` on 10.0.0.0/24.
   - Container networks are 172.31.254.0/24 and 172.31.255.0/24; airprint is on a macvlan at 192.168.2.2.
 - **WAN uptime:** `/run` is not mounted in the container (it would expose the podman socket), so it comes from finding the `pppd call pppoe0` process in `/proc` rather than from a pid file.
-- **Containers:** each container's cgroup is `system.slice/vyos-container-<name>.service`. Podman puts the memory limit on its `libpod-payload-*` child, not on the service cgroup.
+- **Containers:** each container's cgroup is `system.slice/vyos-container-<name>.service`. Podman puts the memory limit on its `libpod-payload-*` child, not on the service cgroup. The service cgroup's other child, `runtime/`, holds conmon and fuse-overlayfs (the container root filesystems are fuse-overlayfs on the ext4 persistence partition). It has no limit and gathers the backing page cache for the image files: 1.6 GiB for unifi-os on 2026-12-01, against 1.4 GiB of anon memory in the payload. Container memory is therefore read from the payload, minus `inactive_file`.
 - **Temperature:** read from the hwmon device named `coretemp`, using the "Package id" sensor. hwmon numbering isn't stable, so it is found by name.
 - **System disk:** the router's `/boot` is on the persistence partition (p3), so it is measured through the read-only `/host/boot` mount.
 - **DHCP:** Kea leases are `/config/dhcp/dhcp4-leases.csv`, mode 0640, gid 102. That group is the only supplementary group kept after the privilege drop.
