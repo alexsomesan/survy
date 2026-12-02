@@ -305,6 +305,49 @@ func TestLiveContainersFromCgroups(t *testing.T) {
 	}
 }
 
+// A container's memory is its working set: memory.current minus inactive_file,
+// as podman stats shows it. Inactive page cache is the first thing the kernel
+// reclaims, so counting it makes every container that touches disk look like
+// it grows without end.
+func TestLiveContainerMemoryIsWorkingSet(t *testing.T) {
+	h := testkit.New(t)
+	const cg = "/sys/fs/cgroup/system.slice/"
+	h.WriteFile(cg+"vyos-container-airprint.service/memory.current", "100000000\n")
+	h.WriteFile(cg+"vyos-container-airprint.service/memory.stat",
+		"anon 20000000\nfile 80000000\nactive_file 30000000\ninactive_file 50000000\n")
+	h.Advance(time.Second)
+
+	var ev struct{ Containers []container }
+	h.OpenLive().Next(&ev)
+	if air := ev.Containers[0]; air.Name != "airprint" || air.MemBytes != 50000000 {
+		t.Errorf("airprint = %+v, want memBytes 50000000 (current − inactive_file)", air)
+	}
+}
+
+// Usage and limit come from the same cgroup. Podman limits the
+// libpod-payload-* child; its sibling runtime/ cgroup (conmon and
+// fuse-overlayfs) is unlimited and can hold gigabytes of page cache for the
+// container's image files, so the service cgroup's total is not the
+// container's memory.
+func TestLiveContainerMemoryFromPayloadCgroup(t *testing.T) {
+	h := testkit.New(t)
+	const svc = "/sys/fs/cgroup/system.slice/vyos-container-unifi-db.service/"
+	const payload = svc + "libpod-payload-3f9c1d2e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d/"
+	h.WriteFile(svc+"memory.current", "4730576896\n")
+	h.WriteFile(svc+"memory.stat", "anon 1497423872\nfile 3069698048\ninactive_file 2073722880\n")
+	h.WriteFile(payload+"memory.current", "2973220864\n")
+	h.WriteFile(payload+"memory.stat", "anon 1477926912\nfile 1424048128\ninactive_file 785629184\n")
+	h.Advance(time.Second)
+
+	var ev struct{ Containers []container }
+	h.OpenLive().Next(&ev)
+	db := ev.Containers[1]
+	if db.Name != "unifi-db" || db.MemBytes != 2973220864-785629184 || db.MemLimitBytes != 2147483648 {
+		t.Errorf("unifi-db = %+v, want memBytes %d from the payload cgroup, limit 2147483648",
+			db, 2973220864-785629184)
+	}
+}
+
 func selfStat(utime, stime int) string {
 	return "77 (survy) S 1 77 77 0 -1 4194560 100 0 0 0 " + strconv.Itoa(utime) + " " + strconv.Itoa(stime) +
 		" 0 0 20 0 8 0 3000 900000000 9000 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0\n"

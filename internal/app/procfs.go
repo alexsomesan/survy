@@ -280,9 +280,7 @@ func (f procFS) containers() []cgroupContainer {
 				}
 			}
 		}
-		if n, ok := f.readInt(dir + "memory.current"); ok {
-			c.memBytes = n
-		}
+		c.memBytes = f.containerMemBytes(dir)
 		c.memLimitBytes = f.containerMemLimit(dir)
 		out = append(out, c)
 	}
@@ -337,15 +335,52 @@ func (f procFS) containerMemLimit(dir string) int64 {
 	if n, ok := f.readInt(dir + "memory.max"); ok {
 		return n
 	}
-	payloads, _ := filepath.Glob(filepath.Join(f.root, dir, "libpod-payload-*", "memory.max"))
-	for _, p := range payloads {
-		rel, err := filepath.Rel(f.root, p)
-		if err != nil {
-			continue
-		}
-		if n, ok := f.readInt("/" + rel); ok {
+	if p, ok := f.payloadFile(dir, "memory.max"); ok {
+		if n, ok := f.readInt(p); ok {
 			return n
 		}
 	}
 	return 0
+}
+
+// containerMemBytes is a container's working set in bytes: memory.current
+// minus inactive_file, as podman stats reports it. It reads the
+// libpod-payload-<id> child, the cgroup the limit is on, when that has
+// readings. The service cgroup also holds runtime/ (conmon and
+// fuse-overlayfs), whose unlimited page cache for the image files is not the
+// container's memory.
+func (f procFS) containerMemBytes(dir string) int64 {
+	cur, ok := int64(0), false
+	if p, okP := f.payloadFile(dir, "memory.current"); okP {
+		if cur, ok = f.readInt(p); ok {
+			dir = strings.TrimSuffix(p, "memory.current")
+		}
+	}
+	if !ok {
+		if cur, ok = f.readInt(dir + "memory.current"); !ok {
+			return 0
+		}
+	}
+	if s, ok := f.readFile(dir + "memory.stat"); ok {
+		for _, line := range strings.Split(s, "\n") {
+			if v, ok := strings.CutPrefix(line, "inactive_file "); ok {
+				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+					cur -= n
+				}
+			}
+		}
+	}
+	return max(cur, 0)
+}
+
+// payloadFile is the Root-relative path of a file in the service cgroup's
+// libpod-payload-<id> child, if that child exists.
+func (f procFS) payloadFile(dir, name string) (string, bool) {
+	payloads, _ := filepath.Glob(filepath.Join(f.root, dir, "libpod-payload-*", name))
+	for _, p := range payloads {
+		if rel, err := filepath.Rel(f.root, p); err == nil {
+			return "/" + rel, true
+		}
+	}
+	return "", false
 }
